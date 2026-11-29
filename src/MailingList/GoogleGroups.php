@@ -12,6 +12,7 @@ use Google\Service\CloudIdentity\Membership;
 use Google\Service\CloudIdentity\MembershipRole;
 use Google\Service\Directory;
 use Google\Service\Directory\Alias;
+use Google\Service\Directory\Member;
 use Google\Service\Exception as GoogleServiceException;
 use Google\Service\Groupssettings;
 use Google\Service\Groupssettings\Groups as GroupSettings;
@@ -311,17 +312,53 @@ class GoogleGroups extends AbstractMailingList implements MailingListInterface
                 return $this->cloudIdentity->groups_memberships->create($this->groupName, $membership);
             },
             function (string $subscriber, GoogleServiceException $e): void {
-                // Cloud Identity gives 403 for some addresses that can't be
-                // added. The error names the group, so name the address.
+                // Cloud Identity gives 403 Error(2028) for some external
+                // addresses. The Admin console and the Directory API accept
+                // the same addresses, so try the Directory API.
                 if (!in_array($e->getCode(), [403, 404])) {
                     throw $e;
                 }
 
-                $error = "Error adding subscriber {$subscriber} to {$this->listName}: " . $e->getMessage();
-                $this->errors[] = $error;
-                $this->output->writeln($error, OutputInterface::VERBOSITY_QUIET);
+                $this->subscribeWithDirectory($subscriber, $e);
             },
         );
+    }
+
+    /**
+     * Add a member with the Directory API, after Cloud Identity refused it.
+     *
+     * @param string $subscriber The address to add.
+     * @param GoogleServiceException $cloudIdentityError The error from Cloud Identity.
+     */
+    protected function subscribeWithDirectory(string $subscriber, GoogleServiceException $cloudIdentityError): void
+    {
+        $this->output->writeln(
+            "Cloud Identity refused {$subscriber} for {$this->listName}. Trying the Directory API.",
+            OutputInterface::VERBOSITY_VERBOSE,
+        );
+
+        try {
+            $this->directory->members->insert($this->listName, new Member([
+                'email' => $subscriber,
+                'role' => 'MEMBER',
+            ]));
+        } catch (GoogleServiceException $e) {
+            // 409 means that the address is already a member.
+            if ($e->getCode() === 409) {
+                return;
+            }
+
+            if (!in_array($e->getCode(), [403, 404])) {
+                throw $e;
+            }
+
+            // The errors name the group, so name the address.
+            $error = "Error adding subscriber {$subscriber} to {$this->listName}: "
+                . 'Cloud Identity: ' . $cloudIdentityError->getMessage()
+                . ' Directory: ' . $e->getMessage();
+            $this->errors[] = $error;
+            $this->output->writeln($error, OutputInterface::VERBOSITY_QUIET);
+        }
     }
 
     /**
