@@ -15,14 +15,32 @@ permissions:
 jobs:
   build:
     name: Docker build and push
-    if: >
-      ${{ github.event.workflow_run.conclusion == 'success' }}
+    # workflow_run fires on every completed run, also a failed one.
+    if: github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
+    # One release at a time, so the next job sees the tag of the one before.
+    concurrency:
+      group: release
+      queue: max
     steps:
     - uses: actions/checkout@v7
       with:
+        # Release the commit that the build tested, not the branch tip.
+        ref: ${{ github.event.workflow_run.head_sha }}
         fetch-depth: 0
+    - name: Look for a newer release
+      id: newer
+      # The tests of a newer commit can finish first, and a person can run
+      # old tests again. The older commit must not become the latest version.
+      # A tag on the commit itself is fine, because a failed release leaves one.
+      run: |
+        tags=$(git tag --list 'v*' --contains HEAD | grep -vxF -f <(git tag --points-at HEAD) || true)
+        if [ -n "$tags" ]; then
+          echo "::notice::Skipping the release, because a newer version has this commit."
+          echo "found=true" >> "$GITHUB_OUTPUT"
+        fi
     - name: Bump version and push tag
+      if: steps.newer.outputs.found != 'true'
       uses: anothrNick/github-tag-action@1.75.0
       id: version
       env:
@@ -31,15 +49,18 @@ jobs:
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         DEFAULT_BUMP: patch
     - name: Set up Docker Buildx
+      if: steps.newer.outputs.found != 'true'
       id: buildx
       uses: docker/setup-buildx-action@master
     - name: Login to DockerHub
+      if: steps.newer.outputs.found != 'true'
       uses: docker/login-action@v4.8.0
       with:
         registry: ghcr.io
         username: ${{ github.repository_owner }}
         password: ${{ github.token }}
     - name: Build and push Docker images
+      if: steps.newer.outputs.found != 'true'
       uses: docker/build-push-action@v7
       with:
         builder: ${{ steps.buildx.outputs.name }}
@@ -47,11 +68,11 @@ jobs:
         context: .
         labels: |
           org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          org.opencontainers.image.version=${{ steps.version.outputs.tag || github.sha }}
-          org.opencontainers.image.revision=${{ github.sha }}
+          org.opencontainers.image.version=${{ steps.version.outputs.tag || github.event.workflow_run.head_sha }}
+          org.opencontainers.image.revision=${{ github.event.workflow_run.head_sha }}
         tags: |
           ghcr.io/${{ github.repository }}:latest
-          ghcr.io/${{ github.repository }}:${{ steps.version.outputs.tag || github.sha }}
+          ghcr.io/${{ github.repository }}:${{ steps.version.outputs.tag || github.event.workflow_run.head_sha }}
     - name: Build ChangeLog
       if: ${{ steps.version.outputs.new_tag != '' }}
       run: npx conventional-changelog-cli --release-count=2 --outfile="${{ runner.temp }}/ChangeLog.md"
@@ -64,13 +85,15 @@ jobs:
         name: Release ${{ steps.version.outputs.new_tag }}
         bodyFile: ${{ runner.temp }}/ChangeLog.md
     - name: Anchore Container Vulnerability Scan
+      if: steps.newer.outputs.found != 'true'
       uses: anchore/scan-action@v7
       id: scan
       with:
-        image: ghcr.io/${{ github.repository }}:${{ steps.version.outputs.tag || github.sha }}
+        image: ghcr.io/${{ github.repository }}:${{ steps.version.outputs.tag || github.event.workflow_run.head_sha }}
         severity-cutoff: critical
         fail-build: false
     - name: Upload Anchore Container Vulnerability Scan SARIF report
+      if: steps.newer.outputs.found != 'true'
       uses: github/codeql-action/upload-sarif@v4.39.5
       with:
         sarif_file: ${{ steps.scan.outputs.sarif }}
