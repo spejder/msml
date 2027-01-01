@@ -16,7 +16,7 @@ FROM php:8.6.1-fpm-alpine@sha256:c4b07d9447585a52c9a8436ef86b416be68c9ba69cc6cfc
 
 COPY --from=build-env /opt/msml/msml.phar /opt/msml/msml.phar
 
-RUN apk add --no-cache tini=~0.19 mlmmj=~1.6
+RUN apk add --no-cache tini=~0.19 mlmmj=~2.2
 
 WORKDIR /workdir
 VOLUME ["/workdir", "/var/spool/mlmmj"]
