@@ -12,11 +12,11 @@ RUN composer install --no-interaction --no-progress \
 # Run the phar file just to make sure it works.
 RUN ./msml.phar
 
-FROM php:8.6.0-fpm-alpine@sha256:31d659619113bbf45ca69dfb04c7220f095c2b814d58ea373204aaa237eeb2a1
+FROM php:8.6.1-fpm-alpine@sha256:c4b07d9447585a52c9a8436ef86b416be68c9ba69cc6cfc174ad5a274be76499
 
 COPY --from=build-env /opt/msml/msml.phar /opt/msml/msml.phar
 
-RUN apk add --no-cache tini=~0.19 mlmmj=~1.6
+RUN apk add --no-cache tini=~0.19 mlmmj=~2.2
 
 WORKDIR /workdir
 VOLUME ["/workdir", "/var/spool/mlmmj"]
